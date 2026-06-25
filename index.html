@@ -1,0 +1,745 @@
+
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: transparent; }
+  #game-wrap {
+    font-family: var(--font-sans);
+    display: flex; flex-direction: column; align-items: center;
+    padding: 12px 0 20px; user-select: none;
+  }
+  #title-bar {
+    font-size: 22px; font-weight: 500; color: var(--color-text-primary);
+    margin-bottom: 4px; letter-spacing: 0.5px;
+  }
+  #subtitle {
+    font-size: 13px; color: var(--color-text-secondary); margin-bottom: 10px;
+  }
+  #canvas-wrap { position: relative; width: 640px; height: 320px; border-radius: 16px; overflow: hidden; border: 2px solid #7B9E6B; }
+  canvas { display: block; }
+  #hud {
+    width: 640px; display: flex; justify-content: space-between; align-items: center;
+    margin-top: 8px; padding: 6px 12px;
+    background: var(--color-background-secondary);
+    border-radius: 12px; border: 0.5px solid var(--color-border-tertiary);
+  }
+  .hud-item { font-size: 15px; color: var(--color-text-primary); font-weight: 500; }
+  .hud-icon { font-size: 18px; margin-right: 4px; }
+  #btn-row {
+    width: 640px; display: flex; justify-content: space-between; align-items: center;
+    margin-top: 12px; padding: 0 8px;
+  }
+  .btn-group { display: flex; gap: 10px; }
+  .game-btn {
+    width: 64px; height: 64px; border-radius: 50%;
+    border: 2.5px solid #7B9E6B;
+    background: var(--color-background-primary);
+    color: var(--color-text-primary);
+    font-size: 26px; font-weight: 500;
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+    transition: transform 0.08s, background 0.08s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .game-btn:active, .game-btn.pressed {
+    transform: scale(0.9);
+    background: #D4ECC4;
+    border-color: #4A7A35;
+  }
+  .action-btn {
+    width: 72px; height: 72px; border-radius: 50%;
+    border: 2.5px solid #E8A020;
+    background: #FFF3D0;
+    color: var(--color-text-primary);
+    font-size: 28px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    transition: transform 0.08s, background 0.08s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .action-btn:active, .action-btn.pressed {
+    transform: scale(0.9);
+    background: #FFE090;
+  }
+  #message-box {
+    width: 640px; margin-top: 10px; min-height: 38px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 18px; font-weight: 500; color: var(--color-text-primary);
+    background: var(--color-background-secondary);
+    border-radius: 12px; border: 0.5px solid var(--color-border-tertiary);
+    padding: 6px 16px; text-align: center;
+  }
+  #mission-banner {
+    width: 640px; margin-top: 6px; padding: 6px 16px;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    background: #FFF3D0; border-radius: 12px; border: 0.5px solid #E8A020;
+    font-size: 15px; font-weight: 500; color: #7A4A00;
+  }
+</style>
+<div id="game-wrap">
+  <div id="title-bar">🏔️ Hood's Kurdish Mountain Adventure</div>
+  <div id="subtitle">Help little Hood collect stars in the beautiful Kurdish mountains!</div>
+  <div id="canvas-wrap"><canvas id="gc" width="640" height="320"></canvas></div>
+  <div id="hud">
+    <span class="hud-item"><span class="hud-icon">⭐</span>Stars: <span id="score">0</span></span>
+    <span class="hud-item"><span class="hud-icon">❤️</span>Lives: <span id="lives">3</span></span>
+    <span class="hud-item"><span class="hud-icon">🏆</span>Level: <span id="level">1</span></span>
+    <span class="hud-item"><span class="hud-icon">🎯</span>Goal: <span id="goal-txt">5 stars</span></span>
+  </div>
+  <div id="mission-banner">🗺️ <span id="mission-text">Collect 5 stars to finish the level!</span></div>
+  <div id="btn-row">
+    <div class="btn-group">
+      <button class="game-btn" id="btn-left" aria-label="Move left">⬅️</button>
+      <button class="game-btn" id="btn-right" aria-label="Move right">➡️</button>
+    </div>
+    <button class="action-btn" id="btn-jump" aria-label="Jump">🦘</button>
+  </div>
+  <div id="message-box" id="msg">Press ➡️ to start — Go Hood!</div>
+</div>
+<script>
+const canvas = document.getElementById('gc');
+const ctx = canvas.getContext('2d');
+const W = 640, H = 320;
+let keys = {};
+let score = 0, lives = 3, level = 1;
+let gameOver = false, levelComplete = false, won = false;
+let msgText = "Press ➡️ to start — Go Hood! 🎉";
+let particles = [];
+let celebrationTimer = 0;
+
+const GOAL = [5, 8, 12];
+const LEVELS = [1, 2, 3];
+let currentGoal = GOAL[0];
+
+// Mountain parallax layers
+const mountainColors = [
+  ['#7EB87E','#5A9A5A','#3E7A3E'],
+  ['#6AAC6A','#4D914D','#326832'],
+  ['#8FCA8F','#6DAF6D','#4D8A4D']
+];
+
+// Scrolling world
+let camX = 0;
+const WORLD_W = 3200;
+const GROUND_Y = H - 40;
+
+// Player
+let hood = {
+  x: 80, y: GROUND_Y - 48, w: 36, h: 48,
+  vx: 0, vy: 0, onGround: false,
+  dir: 1, frame: 0, frameTimer: 0,
+  blinkTimer: 0, celebrating: false
+};
+
+// Platforms
+function genPlatforms(lvl) {
+  let pls = [];
+  let spacing = lvl === 0 ? 220 : lvl === 1 ? 180 : 160;
+  for (let i = 0; i < 16; i++) {
+    let x = 300 + i * spacing + Math.sin(i * 1.3) * 60;
+    let y = GROUND_Y - 60 - Math.abs(Math.sin(i * 0.7)) * 80;
+    let w = 80 + Math.cos(i * 1.1) * 20;
+    pls.push({x, y: Math.round(y), w: Math.round(w), h: 18});
+  }
+  return pls;
+}
+
+// Stars
+function genStars(lvl, pls) {
+  let stars = [];
+  let count = GOAL[lvl] + 3;
+  for (let i = 0; i < count; i++) {
+    if (i < pls.length) {
+      stars.push({x: pls[i].x + pls[i].w/2 - 10, y: pls[i].y - 28, collected: false, bob: Math.random()*Math.PI*2});
+    } else {
+      stars.push({x: 200 + i * 180, y: GROUND_Y - 60, collected: false, bob: Math.random()*Math.PI*2});
+    }
+  }
+  return stars;
+}
+
+// Enemies (fluffy sheep)
+function genEnemies(lvl) {
+  let enemies = [];
+  let count = 2 + lvl * 2;
+  for (let i = 0; i < count; i++) {
+    enemies.push({
+      x: 500 + i * 350, y: GROUND_Y - 28, w: 36, h: 28,
+      vx: (0.8 + lvl * 0.3) * (i % 2 === 0 ? 1 : -1),
+      dir: i % 2 === 0 ? 1 : -1,
+      frame: 0, alive: true
+    });
+  }
+  return enemies;
+}
+
+// Flowers for decoration
+let flowers = [];
+function genFlowers() {
+  flowers = [];
+  for (let i = 0; i < 40; i++) {
+    flowers.push({x: i * 82 + Math.random()*40, color: ['#FF6B9D','#FFD93D','#FF6B35','#A8E6CF'][i%4]});
+  }
+}
+
+let platforms, stars, enemies;
+
+function initLevel() {
+  platforms = genPlatforms(level-1);
+  stars = genStars(level-1, platforms);
+  enemies = genEnemies(level-1);
+  genFlowers();
+  currentGoal = GOAL[level-1];
+  hood.x = 80; hood.y = GROUND_Y - 48;
+  hood.vx = 0; hood.vy = 0; hood.celebrating = false;
+  camX = 0;
+  levelComplete = false;
+  particles = [];
+  updateHUD();
+  setMsg(["Collect " + currentGoal + " ⭐ to finish! Go Hood! 🏃", "Jump over the sheep! 🐑", "Yalla Hood! You can do it! 🌟"][level-1]);
+}
+
+function setMsg(t) {
+  msgText = t;
+  document.getElementById('message-box').textContent = t;
+}
+
+function updateHUD() {
+  document.getElementById('score').textContent = score;
+  document.getElementById('lives').textContent = lives;
+  document.getElementById('level').textContent = level;
+  document.getElementById('goal-txt').textContent = currentGoal + ' stars';
+  document.getElementById('mission-text').textContent = ["Collect " + currentGoal + " stars to finish the level!", "Jump over the fluffy sheep!", "Reach the golden star at the end!"][level-1] || "Collect " + currentGoal + " stars!";
+}
+
+// Particle burst
+function burst(x, y, color) {
+  for (let i = 0; i < 14; i++) {
+    let ang = (i / 14) * Math.PI * 2;
+    let spd = 2.5 + Math.random() * 2.5;
+    particles.push({x, y, vx: Math.cos(ang)*spd, vy: Math.sin(ang)*spd - 1.5, life: 1, color});
+  }
+}
+
+// Draw mountains (layered)
+function drawMountains(cam) {
+  for (let layer = 0; layer < 3; layer++) {
+    let parallax = 0.2 + layer * 0.15;
+    let offset = cam * parallax % WORLD_W;
+    ctx.fillStyle = mountainColors[layer][0];
+    for (let i = -1; i < 4; i++) {
+      let baseX = i * 240 - offset % 240;
+      let h = 80 + layer * 30;
+      ctx.beginPath();
+      ctx.moveTo(baseX, H - 40);
+      ctx.lineTo(baseX + 60, H - 40 - h);
+      ctx.lineTo(baseX + 120, H - 40 - h * 0.5);
+      ctx.lineTo(baseX + 180, H - 40 - h * 0.8);
+      ctx.lineTo(baseX + 240, H - 40);
+      ctx.closePath();
+      ctx.fill();
+      // Snow caps on far mountains
+      if (layer === 0) {
+        ctx.fillStyle = 'rgba(255,255,255,0.7)';
+        ctx.beginPath();
+        ctx.moveTo(baseX + 50, H - 40 - h + 18);
+        ctx.lineTo(baseX + 60, H - 40 - h);
+        ctx.lineTo(baseX + 70, H - 40 - h + 18);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = mountainColors[layer][0];
+      }
+    }
+  }
+}
+
+// Draw sky background
+function drawSky() {
+  let grad = ctx.createLinearGradient(0,0,0,H);
+  grad.addColorStop(0, '#87CEEB');
+  grad.addColorStop(0.5, '#B8E4F9');
+  grad.addColorStop(1, '#D4ECC4');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+  // Sun
+  ctx.save();
+  ctx.fillStyle = '#FFD700';
+  ctx.beginPath(); ctx.arc(560, 48, 28, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = 'rgba(255,215,0,0.2)';
+  ctx.beginPath(); ctx.arc(560, 48, 38, 0, Math.PI*2); ctx.fill();
+  ctx.restore();
+  // Clouds
+  drawCloud(80, 50, 0.7);
+  drawCloud(300, 35, 0.9);
+  drawCloud(490, 65, 0.6);
+}
+
+function drawCloud(x, y, s) {
+  ctx.save(); ctx.globalAlpha = 0.85;
+  ctx.fillStyle = '#fff';
+  let parts = [{x:0,y:0,r:18},{x:20,y:-8,r:22},{x:42,y:0,r:18},{x:58,y:4,r:14}];
+  parts.forEach(p => {
+    ctx.beginPath(); ctx.arc(x+p.x*s, y+p.y*s, p.r*s, 0, Math.PI*2); ctx.fill();
+  });
+  ctx.restore();
+}
+
+// Draw ground
+function drawGround(cam) {
+  ctx.fillStyle = '#5A8A3A';
+  ctx.fillRect(0, GROUND_Y, W, H - GROUND_Y);
+  ctx.fillStyle = '#4A7A2A';
+  ctx.fillRect(0, GROUND_Y, W, 5);
+  // Grass tufts
+  ctx.fillStyle = '#6AAC4A';
+  for (let i = 0; i < W; i += 14) {
+    let bx = ((i - (cam % 14)) + W) % W;
+    ctx.fillRect(bx, GROUND_Y - 3, 3, 6);
+  }
+}
+
+// Draw flowers
+function drawFlowers(cam) {
+  flowers.forEach(f => {
+    let sx = f.x - cam;
+    if (sx < -20 || sx > W + 20) return;
+    ctx.fillStyle = '#6AAC4A';
+    ctx.fillRect(sx + 4, GROUND_Y - 12, 2, 12);
+    ctx.fillStyle = f.color;
+    ctx.beginPath(); ctx.arc(sx + 5, GROUND_Y - 14, 5, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#FFF';
+    ctx.beginPath(); ctx.arc(sx + 5, GROUND_Y - 14, 2, 0, Math.PI*2); ctx.fill();
+  });
+}
+
+// Draw platforms (grassy)
+function drawPlatforms(cam) {
+  platforms.forEach(p => {
+    let sx = p.x - cam;
+    if (sx > W + 50 || sx + p.w < -50) return;
+    ctx.fillStyle = '#7B5C3A';
+    ctx.beginPath();
+    ctx.roundRect(sx, p.y, p.w, p.h, 6);
+    ctx.fill();
+    ctx.fillStyle = '#5A8A3A';
+    ctx.fillRect(sx, p.y, p.w, 7);
+    ctx.fillStyle = '#6AAC4A';
+    for (let i = 4; i < p.w; i += 8) {
+      ctx.fillRect(sx + i, p.y - 2, 2, 4);
+    }
+  });
+}
+
+// Draw stars
+let starTick = 0;
+function drawStars(cam) {
+  stars.forEach(s => {
+    if (s.collected) return;
+    let sx = s.x - cam;
+    if (sx < -30 || sx > W + 30) return;
+    let bob = Math.sin(starTick * 0.04 + s.bob) * 4;
+    ctx.save();
+    ctx.translate(sx + 10, s.y + bob + 10);
+    ctx.rotate(starTick * 0.02);
+    ctx.fillStyle = '#FFD700';
+    drawStar5(ctx, 0, 0, 12, 5);
+    ctx.fillStyle = 'rgba(255,255,200,0.7)';
+    drawStar5(ctx, 0, 0, 7, 5);
+    ctx.restore();
+  });
+}
+
+function drawStar5(ctx, cx, cy, r, points) {
+  ctx.beginPath();
+  for (let i = 0; i < points * 2; i++) {
+    let ang = (i * Math.PI) / points - Math.PI/2;
+    let rad = i % 2 === 0 ? r : r * 0.45;
+    if (i === 0) ctx.moveTo(cx + Math.cos(ang)*rad, cy + Math.sin(ang)*rad);
+    else ctx.lineTo(cx + Math.cos(ang)*rad, cy + Math.sin(ang)*rad);
+  }
+  ctx.closePath(); ctx.fill();
+}
+
+// Draw enemies (sheep)
+function drawEnemies(cam) {
+  enemies.forEach(e => {
+    if (!e.alive) return;
+    let sx = e.x - cam;
+    if (sx < -50 || sx > W + 50) return;
+    ctx.save();
+    if (e.dir < 0) { ctx.scale(-1, 1); sx = -sx - e.w; }
+    // Body
+    ctx.fillStyle = '#F0F0F0';
+    ctx.beginPath(); ctx.ellipse(sx+18, e.y+10, 16, 12, 0, 0, Math.PI*2); ctx.fill();
+    // Head
+    ctx.fillStyle = '#555';
+    ctx.beginPath(); ctx.ellipse(sx+30, e.y+2, 9, 8, 0.2, 0, Math.PI*2); ctx.fill();
+    // Eyes
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(sx+33, e.y, 3, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#222';
+    ctx.beginPath(); ctx.arc(sx+34, e.y, 1.5, 0, Math.PI*2); ctx.fill();
+    // Legs
+    ctx.fillStyle = '#555';
+    let legOff = e.frame < 6 ? 2 : -2;
+    ctx.fillRect(sx+6, e.y+18, 4, 10+legOff);
+    ctx.fillRect(sx+14, e.y+18, 4, 10-legOff);
+    ctx.fillRect(sx+22, e.y+18, 4, 10+legOff);
+    ctx.restore();
+  });
+}
+
+// Draw Hood character
+function drawHood(cam) {
+  let sx = hood.x - cam;
+  ctx.save();
+  if (hood.dir < 0) { ctx.scale(-1,1); sx = -sx - hood.w; }
+
+  let bounce = hood.onGround ? (hood.frameTimer % 16 < 8 ? 0 : -1) : 0;
+  let by = hood.y + bounce;
+
+  // Shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.12)';
+  ctx.beginPath(); ctx.ellipse(sx+18, GROUND_Y, 18, 5, 0, 0, Math.PI*2); ctx.fill();
+
+  // Body (Kurdish traditional style - colorful)
+  ctx.fillStyle = '#D2691E';
+  ctx.beginPath(); ctx.roundRect(sx+6, by+20, 24, 22, 5); ctx.fill();
+
+  // Vest (traditional pattern)
+  ctx.fillStyle = '#8B0000';
+  ctx.fillRect(sx+10, by+22, 16, 18);
+  ctx.fillStyle = '#FFD700';
+  ctx.fillRect(sx+17, by+22, 2, 18);
+  // Belt
+  ctx.fillStyle = '#8B4513';
+  ctx.fillRect(sx+6, by+35, 24, 5);
+  ctx.fillStyle = '#FFD700';
+  ctx.beginPath(); ctx.arc(sx+18, by+37, 3, 0, Math.PI*2); ctx.fill();
+
+  // Legs
+  ctx.fillStyle = '#5C3A1E';
+  let legSwing = hood.onGround ? (hood.frame % 2 === 0 ? 2 : -2) : 0;
+  ctx.beginPath(); ctx.roundRect(sx+7, by+40, 9, 14+legSwing, 4); ctx.fill();
+  ctx.beginPath(); ctx.roundRect(sx+20, by+40, 9, 14-legSwing, 4); ctx.fill();
+  // Shoes
+  ctx.fillStyle = '#222';
+  ctx.beginPath(); ctx.roundRect(sx+5, by+52+legSwing, 12, 6, 3); ctx.fill();
+  ctx.beginPath(); ctx.roundRect(sx+18, by+52-legSwing, 12, 6, 3); ctx.fill();
+
+  // Arms
+  ctx.fillStyle = '#D2691E';
+  let armSwing = hood.onGround ? (hood.frame % 2 === 0 ? 5 : -5) : 10;
+  ctx.save(); ctx.translate(sx+8, by+24); ctx.rotate((-armSwing)*Math.PI/180);
+  ctx.beginPath(); ctx.roundRect(-4, 0, 7, 16, 3); ctx.fill(); ctx.restore();
+  ctx.save(); ctx.translate(sx+28, by+24); ctx.rotate((armSwing)*Math.PI/180);
+  ctx.beginPath(); ctx.roundRect(-3, 0, 7, 16, 3); ctx.fill(); ctx.restore();
+
+  // Head (skin)
+  ctx.fillStyle = '#C68642';
+  ctx.beginPath(); ctx.arc(sx+18, by+14, 14, 0, Math.PI*2); ctx.fill();
+  // Hair
+  ctx.fillStyle = '#1A0A00';
+  ctx.beginPath(); ctx.arc(sx+18, by+6, 13, Math.PI, 0); ctx.fill();
+  ctx.fillRect(sx+5, by+6, 26, 8);
+  // Traditional Kurdish hat (Jmedag)
+  ctx.fillStyle = '#8B0000';
+  ctx.beginPath(); ctx.ellipse(sx+18, by+4, 14, 7, 0, Math.PI, 0); ctx.fill();
+  ctx.fillStyle = '#FFD700';
+  ctx.fillRect(sx+6, by+2, 24, 3);
+  // Face
+  // Blink
+  hood.blinkTimer++;
+  let eyeH = (hood.blinkTimer % 80 < 4) ? 0.5 : 3;
+  ctx.fillStyle = '#111';
+  ctx.beginPath(); ctx.ellipse(sx+13, by+14, 2.5, eyeH, 0, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(sx+23, by+14, 2.5, eyeH, 0, 0, Math.PI*2); ctx.fill();
+  // Smile
+  ctx.strokeStyle = '#5C3A1E'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(sx+18, by+17, 5, 0.1, Math.PI-0.1); ctx.stroke();
+  // Cheeks
+  ctx.fillStyle = 'rgba(220,100,80,0.3)';
+  ctx.beginPath(); ctx.ellipse(sx+10, by+17, 4, 3, 0, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(sx+26, by+17, 4, 3, 0, 0, Math.PI*2); ctx.fill();
+
+  ctx.restore();
+}
+
+// Particles
+function drawParticles() {
+  particles.forEach(p => {
+    ctx.save();
+    ctx.globalAlpha = p.life;
+    ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(p.x - camX, p.y, 5*p.life, 0, Math.PI*2); ctx.fill();
+    ctx.restore();
+  });
+}
+
+// Game Over / Level Complete overlay
+function drawOverlay() {
+  if (gameOver) {
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(0,0,W,H);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 36px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('Oops! Try Again Hood! 💪', W/2, H/2-20);
+    ctx.font = '22px sans-serif';
+    ctx.fillText('Press JUMP to restart', W/2, H/2+20);
+    ctx.textAlign = 'left';
+  }
+  if (won) {
+    ctx.fillStyle = 'rgba(20,80,0,0.6)';
+    ctx.fillRect(0,0,W,H);
+    ctx.fillStyle = '#FFD700';
+    ctx.font = 'bold 38px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('🏆 Hood Wins! Amazing! 🏆', W/2, H/2-20);
+    ctx.font = '22px sans-serif'; ctx.fillStyle = '#fff';
+    ctx.fillText('You are a champion! ⭐⭐⭐', W/2, H/2+20);
+    ctx.textAlign = 'left';
+  }
+}
+
+function drawLevelComplete() {
+  if (!levelComplete || won) return;
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.fillRect(0,0,W,H);
+  ctx.fillStyle = '#FFD700';
+  ctx.font = 'bold 34px sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('Level ' + level + ' Complete! 🌟', W/2, H/2-20);
+  ctx.font = '20px sans-serif'; ctx.fillStyle = '#fff';
+  ctx.fillText('Press JUMP for next level!', W/2, H/2+18);
+  ctx.textAlign = 'left';
+}
+
+// Physics & logic
+const GRAVITY = 0.55;
+const JUMP_V = -11.5;
+const SPEED = 3.2;
+
+function update() {
+  if (gameOver || levelComplete || won) return;
+  starTick++;
+
+  // Input
+  let moveX = 0;
+  if (keys['ArrowLeft'] || keys['left']) moveX = -1;
+  if (keys['ArrowRight'] || keys['right']) moveX = 1;
+  hood.vx = moveX * SPEED;
+
+  if ((keys['ArrowUp'] || keys['jump']) && hood.onGround) {
+    hood.vy = JUMP_V;
+    hood.onGround = false;
+  }
+
+  if (moveX !== 0) hood.dir = moveX;
+
+  // Gravity
+  hood.vy += GRAVITY;
+  hood.x += hood.vx;
+  hood.y += hood.vy;
+
+  // Frame
+  if (moveX !== 0 && hood.onGround) {
+    hood.frameTimer++;
+    if (hood.frameTimer % 8 === 0) hood.frame = (hood.frame+1) % 4;
+  }
+
+  // World bounds
+  if (hood.x < 0) hood.x = 0;
+  if (hood.x > WORLD_W - hood.w) hood.x = WORLD_W - hood.w;
+
+  // Ground collision
+  hood.onGround = false;
+  if (hood.y + hood.h >= GROUND_Y) {
+    hood.y = GROUND_Y - hood.h;
+    hood.vy = 0;
+    hood.onGround = true;
+  }
+
+  // Platform collisions
+  platforms.forEach(p => {
+    if (hood.x + hood.w > p.x + 4 && hood.x < p.x + p.w - 4 &&
+        hood.y + hood.h > p.y && hood.y + hood.h < p.y + p.h + 12 && hood.vy >= 0) {
+      hood.y = p.y - hood.h;
+      hood.vy = 0;
+      hood.onGround = true;
+    }
+  });
+
+  // Fell off screen
+  if (hood.y > H + 60) {
+    loseLife();
+    return;
+  }
+
+  // Camera
+  let targetCam = hood.x - W/3;
+  camX += (targetCam - camX) * 0.1;
+  if (camX < 0) camX = 0;
+  if (camX > WORLD_W - W) camX = WORLD_W - W;
+
+  // Star collection
+  stars.forEach(s => {
+    if (s.collected) return;
+    let sx = s.x + 10, sy = s.y + 10;
+    if (Math.abs(hood.x + 18 - sx) < 22 && Math.abs(hood.y + 24 - sy) < 22) {
+      s.collected = true;
+      score++;
+      burst(s.x + 10, s.y + 10, '#FFD700');
+      updateHUD();
+      if (score >= currentGoal) {
+        setTimeout(checkLevelComplete, 200);
+      }
+    }
+  });
+
+  // Enemies
+  enemies.forEach(e => {
+    if (!e.alive) return;
+    e.x += e.vx;
+    e.frame = (e.frame + 1) % 12;
+    if (e.x < 10) { e.vx = Math.abs(e.vx); e.dir = 1; }
+    if (e.x > WORLD_W - 50) { e.vx = -Math.abs(e.vx); e.dir = -1; }
+    // Platform turn
+    platforms.forEach(p => {
+      if (e.x > p.x && e.x < p.x + p.w && Math.abs(e.y - p.y + e.h) < 4) {
+        if (e.x < p.x + 5 || e.x > p.x + p.w - 5) { e.vx *= -1; e.dir *= -1; }
+      }
+    });
+
+    // Stomp
+    let hoodBottom = hood.y + hood.h;
+    let hoodFeet = hoodBottom > e.y && hoodBottom < e.y + 12;
+    let hoodOver = hood.x + hood.w > e.x + 4 && hood.x < e.x + e.w - 4;
+    if (hoodFeet && hoodOver && hood.vy > 0) {
+      e.alive = false;
+      hood.vy = -7;
+      burst(e.x + 18, e.y, '#F0F0F0');
+      setMsg("Baa! Good stomp Hood! 🐑💨");
+      return;
+    }
+    // Hit
+    let hit = hood.x + hood.w > e.x + 6 && hood.x < e.x + e.w - 6 &&
+              hood.y + hood.h > e.y + 4 && hood.y < e.y + e.h;
+    if (hit && !hoodFeet) {
+      loseLife();
+    }
+  });
+
+  // Particles
+  particles.forEach(p => {
+    p.x += p.vx; p.y += p.vy; p.vy += 0.15; p.life -= 0.04;
+  });
+  particles = particles.filter(p => p.life > 0);
+}
+
+function loseLife() {
+  lives--;
+  updateHUD();
+  burst(hood.x + 18, hood.y + 24, '#FF4444');
+  if (lives <= 0) {
+    gameOver = true;
+    setMsg("Oops! Press JUMP to try again! 💪");
+  } else {
+    hood.x = Math.max(80, camX + 100);
+    hood.y = GROUND_Y - 100;
+    hood.vx = 0; hood.vy = 0;
+    setMsg(["Ouch! " + lives + " lives left, keep going! ❤️", "Almost! " + lives + " lives left! 🌟"][Math.min(lives-1,1)] || "Last life! Be careful! 😮");
+  }
+}
+
+function checkLevelComplete() {
+  levelComplete = true;
+  if (level >= 3) {
+    won = true;
+    setMsg("🏆 Hood is a CHAMPION! Amazing! 🏆");
+  } else {
+    setMsg("Level " + level + " done! Press JUMP for level " + (level+1) + "! 🎉");
+  }
+}
+
+function nextLevel() {
+  if (won) {
+    // Restart
+    score = 0; lives = 3; level = 1;
+    gameOver = false; levelComplete = false; won = false;
+    updateHUD();
+    initLevel();
+    return;
+  }
+  if (levelComplete && !won) {
+    level++;
+    updateHUD();
+    initLevel();
+  }
+}
+
+function restartGame() {
+  score = 0; lives = 3; level = 1;
+  gameOver = false; levelComplete = false; won = false;
+  updateHUD();
+  initLevel();
+}
+
+// Draw
+function draw() {
+  ctx.clearRect(0,0,W,H);
+  drawSky();
+  drawMountains(camX);
+  drawGround(camX);
+  drawFlowers(camX);
+  drawPlatforms(camX);
+  drawStars(camX);
+  drawEnemies(camX);
+  drawHood(camX);
+  drawParticles();
+  drawLevelComplete();
+  drawOverlay();
+}
+
+// Loop
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// Button controls
+function setKey(k, v) { keys[k] = v; }
+
+document.getElementById('btn-left').addEventListener('pointerdown', e => { e.preventDefault(); setKey('left', true); e.target.classList.add('pressed'); });
+document.getElementById('btn-left').addEventListener('pointerup', e => { e.preventDefault(); setKey('left', false); e.target.classList.remove('pressed'); });
+document.getElementById('btn-left').addEventListener('pointerleave', e => { setKey('left', false); e.target.classList.remove('pressed'); });
+
+document.getElementById('btn-right').addEventListener('pointerdown', e => { e.preventDefault(); setKey('right', true); e.target.classList.add('pressed'); });
+document.getElementById('btn-right').addEventListener('pointerup', e => { e.preventDefault(); setKey('right', false); e.target.classList.remove('pressed'); });
+document.getElementById('btn-right').addEventListener('pointerleave', e => { setKey('right', false); e.target.classList.remove('pressed'); });
+
+document.getElementById('btn-jump').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  e.target.classList.add('pressed');
+  if (gameOver) { restartGame(); return; }
+  if (levelComplete) { nextLevel(); return; }
+  setKey('jump', true);
+});
+document.getElementById('btn-jump').addEventListener('pointerup', e => { e.preventDefault(); setKey('jump', false); e.target.classList.remove('pressed'); });
+document.getElementById('btn-jump').addEventListener('pointerleave', e => { setKey('jump', false); e.target.classList.remove('pressed'); });
+
+// Keyboard support
+document.addEventListener('keydown', e => {
+  if (e.key === 'ArrowLeft') setKey('ArrowLeft', true);
+  if (e.key === 'ArrowRight') setKey('ArrowRight', true);
+  if (e.key === 'ArrowUp' || e.key === ' ') {
+    if (gameOver) { restartGame(); return; }
+    if (levelComplete) { nextLevel(); return; }
+    setKey('ArrowUp', true);
+  }
+});
+document.addEventListener('keyup', e => {
+  if (e.key === 'ArrowLeft') setKey('ArrowLeft', false);
+  if (e.key === 'ArrowRight') setKey('ArrowRight', false);
+  if (e.key === 'ArrowUp' || e.key === ' ') setKey('ArrowUp', false);
+});
+
+// Start!
+initLevel();
+loop();
+</script>
